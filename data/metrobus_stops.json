@@ -5433,8 +5433,8 @@
         "192B"
       ],
       "stop_id": "3312",
-      "stop_lat": 39.287743,
-      "stop_lon": -0.760188,
+      "stop_lat": 39.288118748578746,
+      "stop_lon": -0.7611643240814114,
       "stop_name": "Ctra CV-435 - El Collado I"
     },
     {
@@ -5443,8 +5443,8 @@
         "192B"
       ],
       "stop_id": "3313",
-      "stop_lat": 39.287673,
-      "stop_lon": -0.760303,
+      "stop_lat": 39.287934571308504,
+      "stop_lon": -0.7611505780486993,
       "stop_name": "Ctra CV-435 - El Collado II"
     },
     {
@@ -6935,32 +6935,6 @@
         "192A",
         "192B"
       ],
-      "stop_id": "3456",
-      "stop_lat": 39.36270100913301,
-      "stop_lon": -0.5855154991149902,
-      "stop_name": "P. I. Font de l'Om I"
-    },
-    {
-      "lines": [
-        "190A",
-        "190B",
-        "191",
-        "192A",
-        "192B"
-      ],
-      "stop_id": "3457",
-      "stop_lat": 39.36264087062346,
-      "stop_lon": -0.5853143334388733,
-      "stop_name": "P. I. Font de l'Om II"
-    },
-    {
-      "lines": [
-        "190A",
-        "190B",
-        "191",
-        "192A",
-        "192B"
-      ],
       "stop_id": "3458",
       "stop_lat": 39.357108,
       "stop_lon": -0.597568,
@@ -7076,8 +7050,8 @@
         "192B"
       ],
       "stop_id": "3467",
-      "stop_lat": 39.319146,
-      "stop_lon": -0.67476,
+      "stop_lat": 39.31869260373751,
+      "stop_lon": -0.6748605828380505,
       "stop_name": "Azorín frente 4-6"
     },
     {
@@ -7106,8 +7080,8 @@
         "192B"
       ],
       "stop_id": "3470",
-      "stop_lat": 39.3169,
-      "stop_lon": -0.673447,
+      "stop_lat": 39.31625414829908,
+      "stop_lon": -0.6729080690905076,
       "stop_name": "Fernando El Católico frente 5"
     },
     {
@@ -8677,6 +8651,24 @@
     },
     {
       "lines": [
+        "186B"
+      ],
+      "stop_id": "3643",
+      "stop_lat": 39.43665744253803,
+      "stop_lon": -0.44064510272026736,
+      "stop_name": "Ricardo Capella frente 55"
+    },
+    {
+      "lines": [
+        "186A"
+      ],
+      "stop_id": "3644",
+      "stop_lat": 39.43658590964767,
+      "stop_lon": -0.4406344202826129,
+      "stop_name": "Ricardo Capella 55"
+    },
+    {
+      "lines": [
         "181",
         "182N"
       ],
@@ -9659,8 +9651,8 @@
         "192B"
       ],
       "stop_id": "3740",
-      "stop_lat": 39.336627,
-      "stop_lon": -0.609488,
+      "stop_lat": 39.336668490282634,
+      "stop_lon": -0.609661002481463,
       "stop_name": "García Araus 2"
     },
     {
@@ -9698,8 +9690,8 @@
         "192B"
       ],
       "stop_id": "3743",
-      "stop_lat": 39.334448,
-      "stop_lon": -0.607236,
+      "stop_lat": 39.334367091356405,
+      "stop_lon": -0.6071957668647787,
       "stop_name": "José Garrigós 46-50"
     },
     {
@@ -11604,15 +11596,6 @@
     },
     {
       "lines": [
-        "186A"
-      ],
-      "stop_id": "3938",
-      "stop_lat": 39.43120710083272,
-      "stop_lon": -0.4737330973148346,
-      "stop_name": "Al Vedat 111"
-    },
-    {
-      "lines": [
         "170B"
       ],
       "stop_id": "3939",
@@ -11877,8 +11860,8 @@
         "192B"
       ],
       "stop_id": "3968",
-      "stop_lat": 39.430603,
-      "stop_lon": -0.490596,
+      "stop_lat": 39.43052116688049,
+      "stop_lon": -0.49079582457161486,
       "stop_name": "Ctra CV-405 183"
     },
     {
@@ -12055,8 +12038,8 @@
         "192B"
       ],
       "stop_id": "3994",
-      "stop_lat": 39.420968,
-      "stop_lon": -0.503367,
+      "stop_lat": 39.421567844249445,
+      "stop_lon": -0.5042454234523852,
       "stop_name": "CC Toll L'Alberca"
     },
     {
