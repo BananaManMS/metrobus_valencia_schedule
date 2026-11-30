@@ -1349,8 +1349,8 @@
         "435E"
       ],
       "stop_id": "1254",
-      "stop_lat": 39.46726586988309,
-      "stop_lon": -0.3918552662010244,
+      "stop_lat": 39.467310388474054,
+      "stop_lon": -0.3918378318424276,
       "stop_name": "Cid - Aiora"
     },
     {
@@ -2114,23 +2114,6 @@
       "stop_lat": 39.45964385048229,
       "stop_lon": -0.3652425382719593,
       "stop_name": "Amado Granell Mesado (imparell) - Lluís Oliag"
-    },
-    {
-      "lines": [
-        "430A",
-        "431B",
-        "431C",
-        "435A",
-        "435B",
-        "435C",
-        "435E",
-        "438A",
-        "438B"
-      ],
-      "stop_id": "2420",
-      "stop_lat": 39.469305,
-      "stop_lon": -0.414798,
-      "stop_name": "Cid (central) - Alejandro Volta"
     },
     {
       "lines": [
@@ -4304,8 +4287,8 @@
         "437"
       ],
       "stop_id": "3213",
-      "stop_lat": 39.425756,
-      "stop_lon": -0.787599,
+      "stop_lat": 39.42572026027758,
+      "stop_lon": -0.7876264926424037,
       "stop_name": "Blasco Ibáñez frente 20"
     },
     {
@@ -4343,8 +4326,8 @@
         "437"
       ],
       "stop_id": "3216",
-      "stop_lat": 39.425741,
-      "stop_lon": -0.787448,
+      "stop_lat": 39.42564569401222,
+      "stop_lon": -0.7876337429742786,
       "stop_name": "Blasco Ibáñez 20"
     },
     {
@@ -5089,8 +5072,8 @@
         "435F"
       ],
       "stop_id": "3278",
-      "stop_lat": 39.469678,
-      "stop_lon": -0.722376,
+      "stop_lat": 39.46941814410668,
+      "stop_lon": -0.7225288859138579,
       "stop_name": "Ramón y Cajal frente 33"
     },
     {
@@ -9444,8 +9427,8 @@
         "438B"
       ],
       "stop_id": "3720",
-      "stop_lat": 39.47276,
-      "stop_lon": -0.492916,
+      "stop_lat": 39.472562269900486,
+      "stop_lon": -0.4934873105201687,
       "stop_name": "Comarques del País Valencià 149"
     },
     {
@@ -9461,8 +9444,8 @@
         "438A"
       ],
       "stop_id": "3721",
-      "stop_lat": 39.47314,
-      "stop_lon": -0.493978,
+      "stop_lat": 39.4732269591815,
+      "stop_lon": -0.4936239484100313,
       "stop_name": "Comarques del País Valencià 78"
     },
     {
@@ -9472,8 +9455,8 @@
         "438A"
       ],
       "stop_id": "3722",
-      "stop_lat": 39.472697,
-      "stop_lon": -0.506037,
+      "stop_lat": 39.472570701143454,
+      "stop_lon": -0.5040602119560256,
       "stop_name": "Comarques del País Valencià 112"
     },
     {
@@ -9483,8 +9466,8 @@
         "438A"
       ],
       "stop_id": "3723",
-      "stop_lat": 39.47339806367744,
-      "stop_lon": -0.5178245902061462,
+      "stop_lat": 39.47340893354076,
+      "stop_lon": -0.5180203914642334,
       "stop_name": "Comarques del País Valencià 164"
     },
     {
@@ -9495,8 +9478,8 @@
         "438B"
       ],
       "stop_id": "3724",
-      "stop_lat": 39.472693,
-      "stop_lon": -0.517495,
+      "stop_lat": 39.47267436575583,
+      "stop_lon": -0.516070747013091,
       "stop_name": "Comarques del País Valencià 247"
     },
     {
@@ -9542,8 +9525,8 @@
         "438A"
       ],
       "stop_id": "3727",
-      "stop_lat": 39.478111,
-      "stop_lon": -0.483627,
+      "stop_lat": 39.47861408352305,
+      "stop_lon": -0.48366991534424475,
       "stop_name": "Base Aérea - ONU"
     },
     {
@@ -9596,8 +9579,8 @@
         "430A"
       ],
       "stop_id": "3733",
-      "stop_lat": 39.477701,
-      "stop_lon": -0.445206,
+      "stop_lat": 39.47760990576121,
+      "stop_lon": -0.4449806944427448,
       "stop_name": "R. Monestir Sta. María Poblet 50"
     },
     {
@@ -9729,8 +9712,8 @@
         "438A"
       ],
       "stop_id": "3747",
-      "stop_lat": 39.47710572658178,
-      "stop_lon": -0.5523567361409265,
+      "stop_lat": 39.47708191766804,
+      "stop_lon": -0.5523621005589563,
       "stop_name": "Hostalers frente 52A"
     },
     {
@@ -9766,8 +9749,8 @@
         "438B"
       ],
       "stop_id": "3751",
-      "stop_lat": 39.479965,
-      "stop_lon": -0.582982,
+      "stop_lat": 39.48027139704573,
+      "stop_lon": -0.5833092294998088,
       "stop_name": "Mas de Baló - Mas de l'Oliveral"
     },
     {
@@ -9805,8 +9788,8 @@
         "438B"
       ],
       "stop_id": "3755",
-      "stop_lat": 39.475453,
-      "stop_lon": -0.539304,
+      "stop_lat": 39.47541107460692,
+      "stop_lon": -0.5389351962604594,
       "stop_name": "P. I. L'Oliveral - A"
     },
     {
@@ -9832,8 +9815,8 @@
         "438A"
       ],
       "stop_id": "3758",
-      "stop_lat": 39.475543,
-      "stop_lon": -0.539127,
+      "stop_lat": 39.475402213576864,
+      "stop_lon": -0.5396419841308497,
       "stop_name": "P. I. L'Oliveral - F"
     },
     {
@@ -9860,8 +9843,8 @@
         "438A"
       ],
       "stop_id": "3761",
-      "stop_lat": 39.478214,
-      "stop_lon": -0.572674,
+      "stop_lat": 39.47818449811922,
+      "stop_lon": -0.5724949625482578,
       "stop_name": "Mallorca - Isla Cabrera"
     },
     {
@@ -9869,8 +9852,8 @@
         "438A"
       ],
       "stop_id": "3762",
-      "stop_lat": 39.478553,
-      "stop_lon": -0.577962,
+      "stop_lat": 39.478554035148456,
+      "stop_lon": -0.57784800611687,
       "stop_name": "Mallorca 16"
     },
     {
@@ -9909,8 +9892,8 @@
         "430B"
       ],
       "stop_id": "3766",
-      "stop_lat": 39.47240941662719,
-      "stop_lon": -0.5361782759428024,
+      "stop_lat": 39.47237421846275,
+      "stop_lon": -0.5362895876169205,
       "stop_name": "V. Servicio A-3 - J"
     },
     {
@@ -9939,8 +9922,8 @@
         "438B"
       ],
       "stop_id": "3769",
-      "stop_lat": 39.47477537543378,
-      "stop_lon": -0.5360648037927662,
+      "stop_lat": 39.47474638969719,
+      "stop_lon": -0.5359340461032902,
       "stop_name": "P. I. L'Oliveral - A 13"
     },
     {
@@ -12124,8 +12107,8 @@
         "432B"
       ],
       "stop_id": "4002",
-      "stop_lat": 39.390733,
-      "stop_lon": -0.710968,
+      "stop_lat": 39.39078845027469,
+      "stop_lon": -0.710807738011352,
       "stop_name": "Corts Valencianes 20"
     },
     {
@@ -12542,6 +12525,7 @@
     {
       "lines": [
         "432A",
+        "432B",
         "435A",
         "435B",
         "435C",
@@ -12717,8 +12701,8 @@
         "432B"
       ],
       "stop_id": "4050",
-      "stop_lat": 39.389461,
-      "stop_lon": -0.719475,
+      "stop_lat": 39.38960351489725,
+      "stop_lon": -0.7189010072708202,
       "stop_name": "Blasco Ibáñez 75"
     },
     {
@@ -13006,8 +12990,8 @@
         "437"
       ],
       "stop_id": "4089",
-      "stop_lat": 39.383785330415506,
-      "stop_lon": -0.7856431177021195,
+      "stop_lat": 39.383548994942444,
+      "stop_lon": -0.785653846538179,
       "stop_name": "Hoya de Buñol 10"
     },
     {
@@ -13496,7 +13480,16 @@
         "163A",
         "170A",
         "170B",
-        "170C"
+        "170C",
+        "430A",
+        "431B",
+        "431C",
+        "435A",
+        "435B",
+        "435C",
+        "435E",
+        "438A",
+        "438B"
       ],
       "stop_id": "4148",
       "stop_lat": 39.46928926254637,
