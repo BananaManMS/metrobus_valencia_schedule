@@ -13,7 +13,7 @@ concurrency:
 jobs:
   scrape-metrobus:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
 
@@ -43,10 +43,12 @@ jobs:
           RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
         run: |
-          if [ ! -f "data/metrobus_stops.json" ]; then
-            echo "Error: no se generaron los archivos de Metrobús en data/."
-            exit 1
-          fi
+          for f in data/metrobus_stops.json data/metrobus_lines.json data/metrobus_shapes.json data/routes_metrobus.json; do
+            if [ ! -f "$f" ]; then
+              echo "Error: falta el archivo esperado $f."
+              exit 1
+            fi
+          done
           command -v rclone >/dev/null || (sudo apt-get update && sudo apt-get install -y rclone)
           rclone copy ./data r2:viatgem-gtfs/metrobus --checksum
 
@@ -59,7 +61,7 @@ jobs:
           if git diff --staged --quiet; then
             echo "Sin cambios en la red de Metrobús."
           else
-            git commit -m "chore(metrobus): actualización semanal de paradas, líneas y polylines"
+            git commit -m "chore(metrobus): actualización semanal de paradas, líneas, rutas y polylines"
             git pull --rebase
             git push
           fi
