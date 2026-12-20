@@ -1,4 +1,4 @@
-name: Actualizar Metrobús
+name: Actualizar Metrobús y Paternabús
 
 on:
   schedule:
@@ -30,11 +30,12 @@ jobs:
         run: |
           pip install aiohttp
 
-      - name: Ejecutar Extractor
+      - name: Ejecutar extractores
         run: |
           python scraper.py
+          python paternabus_scraper.py
 
-      - name: Subir datos de Metrobús a Cloudflare R2
+      - name: Subir datos a Cloudflare R2
         env:
           RCLONE_CONFIG_R2_TYPE: s3
           RCLONE_CONFIG_R2_PROVIDER: Cloudflare
@@ -43,14 +44,20 @@ jobs:
           RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
         run: |
-          for f in data/metrobus_stops.json data/metrobus_lines.json data/metrobus_shapes.json data/routes_metrobus.json; do
+          for f in \
+            data/metrobus_stops.json \
+            data/metrobus_lines.json \
+            data/metrobus_shapes.json \
+            data/routes_metrobus.json \
+            data/paternabus/paternabus_data.tar.gz; do
             if [ ! -f "$f" ]; then
               echo "Error: falta el archivo esperado $f."
               exit 1
             fi
           done
           command -v rclone >/dev/null || (sudo apt-get update && sudo apt-get install -y rclone)
-          rclone copy ./data r2:viatgem-gtfs/metrobus --checksum
+          rclone copy ./data r2:viatgem-gtfs/metrobus --checksum --exclude "paternabus/**"
+          rclone copy ./data/paternabus r2:viatgem-gtfs/paternabus --checksum
 
       - name: Guardar cambios si hay novedades
         run: |
@@ -59,9 +66,9 @@ jobs:
           git add data/
 
           if git diff --staged --quiet; then
-            echo "Sin cambios en la red de Metrobús."
+            echo "Sin cambios en Metrobús ni Paternabús."
           else
-            git commit -m "chore(metrobus): actualización semanal de paradas, líneas, rutas y polylines"
+            git commit -m "chore(bus): actualización semanal de Metrobús y Paternabús"
             git pull --rebase
             git push
           fi
