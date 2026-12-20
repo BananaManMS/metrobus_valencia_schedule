@@ -1,677 +1,305 @@
 import asyncio
-import aiohttp
+import csv
+import gzip
+import hashlib
+import io
 import json
 import os
-import hashlib
-import math
+import tarfile
 
-URL_STOPS_BASE = "https://api.softoursistemas.com/metrobus/old/stops"
-URL_STOP_ROUTES = "https://api.softoursistemas.com/metrobus/stops/code/{stop_code}/routes"
-URL_ROUTE_SHAPES = "https://api.softoursistemas.com/metrobus/routes/{route_id}/shapes"
-URL_ROUTE_STOPS = "https://api.softoursistemas.com/metrobus/routes/{route_id}/stops"
+import aiohttp
 
-CONCURRENCIA = 15
+BASE_URL = "https://api.softoursistemas.com/infobus"
+URL_STOPS = f"{BASE_URL}/old/stops"
+URL_ROUTES = f"{BASE_URL}/old/routes"
+URL_ROUTE_STOPS = f"{BASE_URL}/routes/{{route_id}}/stops"
+URL_ROUTE_SHAPES = f"{BASE_URL}/routes/{{route_id}}/shapes"
 
-# Parámetros geométricos para proyectar paradas sobre las polilíneas cuando la API no devuelve orden directo
-METERS_PER_DEG_LAT = 111320.0
-MAX_SNAP_DIST_M = 130.0
-FALLBACK_SNAP_DIST_M = 260.0
-OPPOSITE_DIR_MARGIN_M = 15.0
-SIBLING_STOP_DIST_M = 90.0
-SIBLING_ALONG_DIFF_M = 160.0
+HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "Origin": "https://paternabus.softoursistemas.com",
+    "Referer": "https://paternabus.softoursistemas.com/",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    "x-db-name": "paternabus",
+}
 
-
-def encode_polyline(coordinates):
-    """
-    Convierte una lista GeoJSON [[lon, lat], ...] al formato estándar Encoded Polyline.
-    """
-    if not coordinates:
-        return ""
-    result = []
-    prev_lat, prev_lon = 0, 0
-    for pt in coordinates:
-        lon, lat = pt[0], pt[1]
-        lat_int = round(lat * 1e5)
-        lon_int = round(lon * 1e5)
-        d_lat = lat_int - prev_lat
-        d_lon = lon_int - prev_lon
-        prev_lat, prev_lon = lat_int, lon_int
-        for delta in (d_lat, d_lon):
-            delta = ~(delta << 1) if delta < 0 else (delta << 1)
-            while delta >= 0x20:
-                result.append(chr((0x20 | (delta & 0x1f)) + 63))
-                delta >>= 5
-            result.append(chr(delta + 63))
-    return "".join(result)
+CONCURRENCIA = 10
+OUTPUT_ARCHIVE = "data/paternabus/paternabus_data.tar.gz"
 
 
-def guardar_json_si_cambia(ruta_archivo, nuevo_contenido, compact=False):
-    """
-    Compara el hash SHA-256 del contenido generado con el existente en disco.
-    Solo escribe en el sistema de archivos si hay cambios reales en los datos.
-    Devuelve True si se actualizó, False si era idéntico.
-    """
+def build_csv_bytes(headers, rows):
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(headers)
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def build_json_bytes(payload, compact=False):
     if compact:
-        nuevo_texto = json.dumps(
-            nuevo_contenido,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        )
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     else:
-        nuevo_texto = json.dumps(
-            nuevo_contenido,
-            ensure_ascii=False,
-            indent=2,
-            sort_keys=True,
-        )
+        text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    return text.encode("utf-8")
 
-    nuevo_bytes = nuevo_texto.encode("utf-8")
-    nuevo_hash = hashlib.sha256(nuevo_bytes).hexdigest()
 
-    if os.path.exists(ruta_archivo):
-        with open(ruta_archivo, "rb") as f:
-            existente_hash = hashlib.sha256(f.read()).hexdigest()
-        if nuevo_hash == existente_hash:
-            return False
+def build_deterministic_targz(files_map):
+    """Genera un .tar.gz determinista (mtime=0) para evitar cambios falsos en git/R2."""
+    out = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=out, mtime=0, compresslevel=9) as gz:
+        with tarfile.open(fileobj=gz, mode="w") as tar:
+            for name in sorted(files_map.keys()):
+                raw = files_map[name]
+                info = tarfile.TarInfo(name=name)
+                info.size = len(raw)
+                info.mtime = 0
+                info.mode = 0o644
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                tar.addfile(info, io.BytesIO(raw))
+    return out.getvalue()
 
-    os.makedirs(os.path.dirname(ruta_archivo), exist_ok=True)
-    with open(ruta_archivo, "wb") as f:
-        f.write(nuevo_bytes)
+
+def save_bytes_if_changed(path, content):
+    new_hash = hashlib.sha256(content).hexdigest()
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() == new_hash:
+                return False
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(content)
     return True
 
 
-def extract_coords_from_geojson(data):
-    """
-    Extrae una lista plana de puntos [[lon, lat], ...] desde un FeatureCollection
-    soportando tanto LineString como MultiLineString.
-    """
-    features = data.get("features", []) if isinstance(data, dict) else []
-    if not features:
-        return []
+def sort_key_stop(stop_id):
+    return (0, int(stop_id)) if stop_id.isdigit() else (1, stop_id)
 
-    flat_coords = []
-    for feat in features:
+
+def extract_shape_features(geojson, line_code, direction):
+    """Devuelve lista de (shape_id, [[lon, lat], ...]) preservando subvariantes."""
+    features = geojson.get("features", []) if isinstance(geojson, dict) else []
+    extracted = []
+    for idx, feat in enumerate(features):
         geom = feat.get("geometry") or {}
+        props = feat.get("properties") or {}
+        raw_sid = str(props.get("shape_id") or "").strip()
+        base_sid = raw_sid or f"{line_code}-d{direction}" + (f"-{idx}" if len(features) > 1 else "")
         gtype = geom.get("type", "")
-        raw = geom.get("coordinates") or []
+        raw_coords = geom.get("coordinates") or []
+
         if gtype == "LineString":
-            for pt in raw:
-                if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                    flat_coords.append([float(pt[0]), float(pt[1])])
+            pts = [[float(p[0]), float(p[1])] for p in raw_coords if isinstance(p, (list, tuple)) and len(p) >= 2]
+            if len(pts) >= 2:
+                extracted.append((base_sid, pts))
         elif gtype == "MultiLineString":
-            for segment in raw:
-                if isinstance(segment, (list, tuple)):
-                    for pt in segment:
-                        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
-                            flat_coords.append([float(pt[0]), float(pt[1])])
-        elif isinstance(raw, list) and raw and isinstance(raw[0], (list, tuple)):
-            if len(raw[0]) >= 2 and isinstance(raw[0][0], (int, float)):
-                for pt in raw:
-                    if len(pt) >= 2:
-                        flat_coords.append([float(pt[0]), float(pt[1])])
-    return flat_coords
+            for seg_idx, seg in enumerate(raw_coords):
+                pts = [[float(p[0]), float(p[1])] for p in seg if isinstance(p, (list, tuple)) and len(p) >= 2]
+                if len(pts) >= 2:
+                    sid = f"{base_sid}-{seg_idx}" if len(raw_coords) > 1 else base_sid
+                    extracted.append((sid, pts))
+    return extracted
 
 
-# -------------------------------------------------------------------------
-# FASE 1: Obtener paradas y censo de líneas
-# -------------------------------------------------------------------------
-async def fetch_stop_and_lines(session, sem, raw_stop):
-    stop_id = str(
-        raw_stop.get("stop_id")
-        or raw_stop.get("stop_code")
-        or raw_stop.get("_id")
-        or ""
-    ).strip()
-    url = URL_STOP_ROUTES.format(stop_code=stop_id)
-
-    line_codes = []
-    lines_metadata = []
-
+async def fetch_json(session, sem, url, params=None):
     async with sem:
-        for intento in range(3):
+        for attempt in range(3):
             try:
-                async with session.get(url, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=12)) as resp:
                     if resp.status == 200:
-                        data = await resp.json()
-                        if isinstance(data, list):
-                            for r in data:
-                                short_name = r.get("route_short_name")
-                                if short_name:
-                                    s_name = str(short_name).strip()
-                                    line_codes.append(s_name)
-                                    lines_metadata.append({
-                                        "line_code": s_name,
-                                        "route_id": str(r.get("route_id", "")).strip(),
-                                        "concesion": str(r.get("concesion", "")).strip(),
-                                        "route_short_name": s_name,
-                                        "route_long_name": str(r.get("route_long_name", "")).strip(),
-                                    })
-                        break
-                    elif resp.status == 429:
-                        await asyncio.sleep(1.5 * (intento + 1))
-            except Exception:
-                await asyncio.sleep(0.5)
-
-    stop_clean = {
-        "stop_id": stop_id,
-        "stop_name": str(raw_stop.get("stop_name", "")).strip(),
-        "stop_lat": float(raw_stop.get("stop_lat")) if raw_stop.get("stop_lat") is not None else None,
-        "stop_lon": float(raw_stop.get("stop_lon")) if raw_stop.get("stop_lon") is not None else None,
-        "lines": sorted(list(set(line_codes))),
-    }
-
-    parent = raw_stop.get("parent_station")
-    if parent and str(parent).strip():
-        stop_clean["parent_station"] = str(parent).strip()
-
-    return stop_clean, lines_metadata
-
-
-# -------------------------------------------------------------------------
-# FASE 2: Descargar polilínea y (si existe) paradas ordenadas por dirección
-# -------------------------------------------------------------------------
-async def fetch_shape_direction(session, sem, route_id, concesion, direction):
-    url = URL_ROUTE_SHAPES.format(route_id=route_id)
-    params = {"direction": direction, "concesion": concesion}
-
-    async with sem:
-        for intento in range(3):
-            try:
-                async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=8)) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        coords = extract_coords_from_geojson(data)
-                        if coords:
-                            return direction, coords, encode_polyline(coords)
-                        return direction, [], ""
-                    elif resp.status == 429:
-                        await asyncio.sleep(1.5 * (intento + 1))
-                    elif resp.status == 404:
-                        break
-            except Exception:
-                await asyncio.sleep(0.5)
-    return direction, [], ""
-
-
-async def fetch_route_stops_api(session, sem, route_id, concesion, direction, valid_stop_ids):
-    """
-    Intenta consultar el endpoint de paradas ordenadas por ruta y sentido.
-    Devuelve (lista_stop_ids, headsign_opcional) o ([], "") si no está disponible.
-    """
-    url = URL_ROUTE_STOPS.format(route_id=route_id)
-    params = {"direction": direction, "concesion": concesion}
-
-    async with sem:
-        for intento in range(2):
-            try:
-                async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                        return await resp.json()
                     if resp.status == 404:
-                        return [], ""
+                        return None
                     if resp.status == 429:
-                        await asyncio.sleep(1.5 * (intento + 1))
+                        await asyncio.sleep(1.5 * (attempt + 1))
                         continue
-                    if resp.status != 200:
-                        return [], ""
-
-                    data = await resp.json()
-                    raw_items = []
-                    headsign = ""
-
-                    if isinstance(data, list):
-                        raw_items = data
-                    elif isinstance(data, dict):
-                        headsign = str(
-                            data.get("headsign")
-                            or data.get("direction_name")
-                            or data.get("trip_headsign")
-                            or ""
-                        ).strip()
-                        if isinstance(data.get("stops"), list):
-                            raw_items = data["stops"]
-                        elif isinstance(data.get("features"), list):
-                            raw_items = [
-                                (f.get("properties") or f) for f in data["features"] if isinstance(f, dict)
-                            ]
-                        elif isinstance(data.get("data"), list):
-                            raw_items = data["data"]
-
-                    if not raw_items:
-                        return [], headsign
-
-                    # Ordenar por stop_sequence / order si viene informado
-                    indexed = []
-                    for idx, item in enumerate(raw_items):
-                        if not isinstance(item, dict):
-                            sid = str(item).strip()
-                            if sid:
-                                indexed.append((idx, sid))
-                            continue
-                        sid = str(
-                            item.get("stop_id")
-                            or item.get("stop_code")
-                            or item.get("codigo")
-                            or item.get("id")
-                            or ""
-                        ).strip()
-                        if not sid:
-                            continue
-                        seq = item.get("stop_sequence")
-                        if seq is None:
-                            seq = item.get("sequence")
-                        if seq is None:
-                            seq = item.get("order")
-                        try:
-                            seq_val = int(seq) if seq is not None else idx
-                        except (ValueError, TypeError):
-                            seq_val = idx
-                        indexed.append((seq_val, sid))
-
-                    indexed.sort(key=lambda x: x[0])
-
-                    ordered_ids = []
-                    for _, sid in indexed:
-                        if valid_stop_ids and sid not in valid_stop_ids:
-                            continue
-                        if not ordered_ids or ordered_ids[-1] != sid:
-                            ordered_ids.append(sid)
-
-                    return ordered_ids, headsign
+                    resp.raise_for_status()
             except Exception:
-                await asyncio.sleep(0.4)
-
-    return [], ""
-
-
-# -------------------------------------------------------------------------
-# FASE 3: Proyección geométrica determinista de paradas sobre la polilínea
-# -------------------------------------------------------------------------
-def prepare_polyline_xy(coords):
-    """
-    Convierte [[lon, lat], ...] a coordenadas métricas locales (x, y) y longitudes acumuladas.
-    """
-    if len(coords) < 2:
-        return None
-
-    ref_lat = sum(pt[1] for pt in coords) / len(coords)
-    cos_lat = math.cos(math.radians(ref_lat))
-    scale_x = METERS_PER_DEG_LAT * cos_lat
-
-    pts = [(pt[0] * scale_x, pt[1] * METERS_PER_DEG_LAT) for pt in coords]
-    cum = [0.0]
-    for i in range(len(pts) - 1):
-        seg_len = math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
-        cum.append(cum[-1] + seg_len)
-
-    return {
-        "pts": pts,
-        "cum": cum,
-        "total_len": cum[-1],
-        "scale_x": scale_x,
-    }
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.5 * (attempt + 1))
+    return None
 
 
-def project_stop_onto_polyline(stop, poly):
-    """
-    Proyecta una parada sobre la polilínea métrica.
-    Devuelve (dist_m, along_m, signed_right_m).
-    En circulación por la derecha (España), signed_right_m > 0 indica el lado derecho del sentido de marcha.
-    """
-    px = stop["stop_lon"] * poly["scale_x"]
-    py = stop["stop_lat"] * METERS_PER_DEG_LAT
-    pts = poly["pts"]
-    cum = poly["cum"]
+async def fetch_direction_data(session, sem, route, direction):
+    r_id = str(route.get("route_id", "")).strip()
+    conc = str(route.get("concesion", "")).strip()
+    code = str(route.get("route_short_name", "")).strip()
+    params = {"direction": direction}
+    if conc:
+        params["concesion"] = conc
 
-    best_dist = float("inf")
-    best_along = 0.0
-    best_signed_right = 0.0
-
-    for i in range(len(pts) - 1):
-        ax, ay = pts[i]
-        bx, by = pts[i + 1]
-        dx = bx - ax
-        dy = by - ay
-        seg_len_sq = dx * dx + dy * dy
-
-        if seg_len_sq <= 1e-9:
-            t = 0.0
-            cx, cy = ax, ay
-            seg_len = 0.0
-        else:
-            t = ((px - ax) * dx + (py - ay) * dy) / seg_len_sq
-            if t < 0.0:
-                t = 0.0
-            elif t > 1.0:
-                t = 1.0
-            cx = ax + t * dx
-            cy = ay + t * dy
-            seg_len = math.sqrt(seg_len_sq)
-
-        dist = math.hypot(px - cx, py - cy)
-        if dist < best_dist:
-            best_dist = dist
-            best_along = cum[i] + t * seg_len
-            if seg_len > 1e-6:
-                # Normal hacia la derecha del vector (dx, dy) es (dy, -dx)
-                best_signed_right = ((px - cx) * dy + (py - cy) * (-dx)) / seg_len
-            else:
-                best_signed_right = 0.0
-
-    return best_dist, best_along, best_signed_right
+    stops_data, shapes_data = await asyncio.gather(
+        fetch_json(session, sem, URL_ROUTE_STOPS.format(route_id=r_id), params=params),
+        fetch_json(session, sem, URL_ROUTE_SHAPES.format(route_id=r_id), params=params),
+    )
+    features = extract_shape_features(shapes_data, code, direction) if shapes_data else []
+    return direction, stops_data, features
 
 
-def haversine_m(lat1, lon1, lat2, lon2):
-    r = 6371000.0
-    p1 = math.radians(lat1)
-    p2 = math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lon2 - lon1)
-    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
-    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-
-
-def is_shape_circular(coords, total_len):
-    if len(coords) < 4 or total_len < 1500.0:
-        return False
-    start_lon, start_lat = coords[0]
-    end_lon, end_lat = coords[-1]
-    return haversine_m(start_lat, start_lon, end_lat, end_lon) <= 350.0
-
-
-def build_ordered_stops_from_shapes(candidate_stops, dir_coords_map):
-    """
-    Ordena las paradas candidatas de una línea para cada dirección (0 y 1) usando
-    la geometría oficial de sus polilíneas.
-    """
-    valid_stops = [
-        s for s in candidate_stops
-        if s.get("stop_lat") is not None and s.get("stop_lon") is not None
-    ]
-    if not valid_stops:
-        return {}
-
-    polys = {}
-    for d, coords in dir_coords_map.items():
-        poly = prepare_polyline_xy(coords)
-        if poly and poly["total_len"] > 20.0:
-            polys[d] = poly
-
-    if not polys:
-        return {}
-
-    # Proyectar cada parada sobre todas las direcciones disponibles
-    projections = {d: {} for d in polys}
-    for d, poly in polys.items():
-        for s in valid_stops:
-            projections[d][s["stop_id"]] = project_stop_onto_polyline(s, poly)
-
-    result_by_dir = {}
-
-    for d in sorted(polys.keys()):
-        other_dirs = [od for od in polys.keys() if od != d]
-
-        def collect_matches(max_dist):
-            matched = []
-            for s in valid_stops:
-                sid = s["stop_id"]
-                dist_d, along_d, right_d = projections[d][sid]
-                if dist_d > max_dist:
-                    continue
-
-                # Si la parada está claramente en la calzada/tramo exclusivo del sentido opuesto, omitirla
-                exclusive_other = False
-                for od in other_dirs:
-                    dist_o, _, _ = projections[od][sid]
-                    if dist_o + OPPOSITE_DIR_MARGIN_M < dist_d:
-                        exclusive_other = True
-                        break
-                if exclusive_other:
-                    continue
-
-                matched.append({
-                    "stop": s,
-                    "stop_id": sid,
-                    "dist": dist_d,
-                    "along": along_d,
-                    "right": right_d,
-                })
-            return matched
-
-        matched = collect_matches(MAX_SNAP_DIST_M)
-        if len(matched) < 2:
-            matched = collect_matches(FALLBACK_SNAP_DIST_M)
-
-        if len(matched) < 2:
-            continue
-
-        # Resolver pares de paradas enfrentadas (mismo parent_station o muy próximas a la misma altura)
-        # priorizando la acera derecha del sentido de marcha (right >= -4m) y menor distancia.
-        matched.sort(key=lambda x: x["along"])
-
-        def quality_score(item):
-            # Penalizar acera izquierda cuando hay una parada hermana en la acera derecha
-            left_penalty = 35.0 if item["right"] < -5.0 else 0.0
-            return item["dist"] + left_penalty
-
-        filtered = []
-        for item in matched:
-            if not filtered:
-                filtered.append(item)
-                continue
-
-            prev = filtered[-1]
-            same_parent = (
-                item["stop"].get("parent_station")
-                and item["stop"].get("parent_station") == prev["stop"].get("parent_station")
-            )
-            geo_dist = haversine_m(
-                prev["stop"]["stop_lat"],
-                prev["stop"]["stop_lon"],
-                item["stop"]["stop_lat"],
-                item["stop"]["stop_lon"],
-            )
-            close_along = abs(item["along"] - prev["along"]) <= SIBLING_ALONG_DIFF_M
-            opposite_sides = (prev["right"] * item["right"]) < -12.0
-
-            if (same_parent and close_along) or (geo_dist <= SIBLING_STOP_DIST_M and close_along and opposite_sides):
-                if quality_score(item) < quality_score(prev):
-                    filtered[-1] = item
-            else:
-                filtered.append(item)
-
-        ordered_ids = []
-        for item in filtered:
-            sid = item["stop_id"]
-            if not ordered_ids or ordered_ids[-1] != sid:
-                ordered_ids.append(sid)
-
-        if len(ordered_ids) >= 2:
-            result_by_dir[d] = ordered_ids
-
-    return result_by_dir
-
-
-# -------------------------------------------------------------------------
-# Orquestador Principal
-# -------------------------------------------------------------------------
 async def main():
     sem = asyncio.Semaphore(CONCURRENCIA)
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    os.makedirs("data", exist_ok=True)
+    async with aiohttp.ClientSession(headers=HEADERS) as session:
+        print("1. Descargando paradas y líneas de Paternabús...")
+        raw_stops, raw_routes = await asyncio.gather(
+            fetch_json(session, sem, URL_STOPS),
+            fetch_json(session, sem, URL_ROUTES),
+        )
+        if not isinstance(raw_stops, list) or not isinstance(raw_routes, list):
+            raise RuntimeError("Respuesta inesperada al obtener stops/routes de Paternabús")
 
-    async with aiohttp.ClientSession(headers=headers) as session:
-        # 1. Descargar catálogo base de paradas
-        print("1. Descargando paradas base...")
-        async with session.get(URL_STOPS_BASE, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-            raw_stops = await resp.json()
+        # stops.txt (GTFS estándar)
+        stops_map = {}
+        for s in raw_stops:
+            sid = str(s.get("stop_id") or s.get("stop_code") or "").strip()
+            if not sid:
+                continue
+            stops_map[sid] = {
+                "stop_id": sid,
+                "stop_code": str(s.get("stop_code") or sid).strip(),
+                "stop_name": str(s.get("stop_name") or "").strip(),
+                "stop_lat": f"{float(s['stop_lat']):.7f}" if s.get("stop_lat") is not None else "",
+                "stop_lon": f"{float(s['stop_lon']):.7f}" if s.get("stop_lon") is not None else "",
+                "parent_station": str(s.get("parent_station") or "").strip(),
+            }
 
-        # 2. Consultar líneas activas para cada parada
-        print(f"2. Escaneando {len(raw_stops)} paradas...")
-        stop_tasks = [fetch_stop_and_lines(session, sem, s) for s in raw_stops]
-        stops_results = await asyncio.gather(*stop_tasks)
+        sorted_stop_ids = sorted(stops_map.keys(), key=sort_key_stop)
+        stop_rows = [
+            [
+                stops_map[sid]["stop_id"],
+                stops_map[sid]["stop_code"],
+                stops_map[sid]["stop_name"],
+                stops_map[sid]["stop_lat"],
+                stops_map[sid]["stop_lon"],
+                stops_map[sid]["parent_station"],
+            ]
+            for sid in sorted_stop_ids
+        ]
+        stops_txt_bytes = build_csv_bytes(
+            ["stop_id", "stop_code", "stop_name", "stop_lat", "stop_lon", "parent_station"],
+            stop_rows,
+        )
 
-        paradas_finales = []
-        catalogo_lineas = {}
-        stops_by_id = {}
-        stops_by_line = {}
+        # lines.json
+        routes_sorted = sorted(raw_routes, key=lambda r: str(r.get("route_short_name") or ""))
+        lines_list = []
+        for r in routes_sorted:
+            short_name = str(r.get("route_short_name") or "").strip()
+            if not short_name:
+                continue
+            lines_list.append({
+                "line_code": short_name,
+                "route_id": str(r.get("route_id") or "").strip(),
+                "concesion": str(r.get("concesion") or "").strip(),
+                "route_short_name": short_name,
+                "route_long_name": str(r.get("route_long_name") or "").strip(),
+                "route_color": str(r.get("route_color") or "").strip(),
+                "route_text_color": str(r.get("route_text_color") or "").strip(),
+            })
 
-        for p_clean, metadatos in stops_results:
-            paradas_finales.append(p_clean)
-            sid = p_clean["stop_id"]
-            if sid:
-                stops_by_id[sid] = p_clean
-            for lc in p_clean["lines"]:
-                stops_by_line.setdefault(lc, []).append(p_clean)
-            for m in metadatos:
-                code = m["line_code"]
-                if code not in catalogo_lineas:
-                    catalogo_lineas[code] = m
-
-        valid_stop_ids = set(stops_by_id.keys())
-
-        # Orden determinista para paradas
-        paradas_finales.sort(key=lambda x: int(x["stop_id"]) if x["stop_id"].isdigit() else x["stop_id"])
-
-        # -----------------------------------------------------------------
-        # ARCHIVO 1: data/metrobus_stops.json
-        # -----------------------------------------------------------------
-        doc_stops = {
+        lines_doc = {
             "_descripcion_campos": {
-                "stop_id": "Identificador numérico único de la parada en Metrobús.",
-                "stop_name": "Nombre oficial de la parada.",
-                "stop_lat": "Latitud WGS84.",
-                "stop_lon": "Longitud WGS84.",
-                "lines": "Códigos de líneas comerciales que operan en la parada.",
-                "parent_station": "(Opcional) Identificador del nodo/estación nodriza padre.",
+                "line_code": "Código comercial de la línea (ej. 1, 2A, 140B).",
+                "route_id": "Identificador interno en Softour (infobus / paternabus).",
+                "concesion": "PATERNA (municipal) o PATERNA-ATMV (compartida con Metrobús).",
+                "route_short_name": "Nombre corto oficial.",
+                "route_long_name": "Descripción oficial de la ruta.",
+                "route_color": "Color hexadecimal sin #.",
+                "route_text_color": "Color hexadecimal de texto sin #.",
             },
-            "stops": paradas_finales,
+            "total_lines": len(lines_list),
+            "lines": lines_list,
         }
-        stops_actualizado = guardar_json_si_cambia("data/metrobus_stops.json", doc_stops)
-        print(f"-> data/metrobus_stops.json: {'ACTUALIZADO' if stops_actualizado else 'SIN CAMBIOS (omitido)'}")
+        lines_json_bytes = build_json_bytes(lines_doc)
 
-        # -----------------------------------------------------------------
-        # ARCHIVO 2: data/metrobus_lines.json
-        # -----------------------------------------------------------------
-        lineas_ordenadas = [catalogo_lineas[k] for k in sorted(catalogo_lineas.keys())]
-        doc_lines = {
-            "_descripcion_campos": {
-                "line_code": "Código comercial de la línea para matching en la app (ej. 170B).",
-                "route_id": "Identificador interno de la ruta en la API de Softour.",
-                "concesion": "Código oficial de la concesión administrativa (ej. CV102, CV106).",
-                "route_short_name": "Nombre corto oficial de la ruta.",
-                "route_long_name": "Descripción completa de la ruta e itinerario.",
-            },
-            "total_lines": len(lineas_ordenadas),
-            "lines": lineas_ordenadas,
-        }
-        lines_actualizado = guardar_json_si_cambia("data/metrobus_lines.json", doc_lines)
-        print(f"-> data/metrobus_lines.json: {'ACTUALIZADO' if lines_actualizado else 'SIN CAMBIOS (omitido)'}")
+        # routes.json + shapes.txt (preservando cada shape_id por subvariante)
+        print(f"2. Descargando recorridos y trazados de {len(routes_sorted)} líneas...")
+        routes_out = {}
+        shapes_by_id = {}
 
-        # -----------------------------------------------------------------
-        # ARCHIVO 3 y 4: data/metrobus_shapes.json + data/routes_metrobus.json
-        # -----------------------------------------------------------------
-        print("3. Extrayendo geometrías y rutas ordenadas por línea...")
-        todos_los_shapes = {}
-        routes_metrobus = {}
-        count_from_api = 0
-        count_from_shape = 0
-
-        for linea in lineas_ordenadas:
-            code = linea["line_code"]
-            r_id = linea["route_id"]
-            conc = linea["concesion"]
-            long_name = linea.get("route_long_name", "")
-
-            if not r_id or not conc:
+        for r in routes_sorted:
+            code = str(r.get("route_short_name") or "").strip()
+            conc = str(r.get("concesion") or "").strip()
+            long_name = str(r.get("route_long_name") or "").strip()
+            if not code:
                 continue
 
-            # Descargar shapes y consultar posible endpoint de stops en paralelo para sentidos 0 y 1
-            shape_tasks = [
-                fetch_shape_direction(session, sem, r_id, conc, 0),
-                fetch_shape_direction(session, sem, r_id, conc, 1),
-            ]
-            api_stop_tasks = [
-                fetch_route_stops_api(session, sem, r_id, conc, 0, valid_stop_ids),
-                fetch_route_stops_api(session, sem, r_id, conc, 1, valid_stop_ids),
-            ]
-            shape_results, api_stop_results = await asyncio.gather(
-                asyncio.gather(*shape_tasks),
-                asyncio.gather(*api_stop_tasks),
-            )
-
-            line_shapes = {}
-            dir_coords_map = {}
-            for direction, coords, encoded_str in shape_results:
-                if encoded_str:
-                    line_shapes[str(direction)] = encoded_str
-                if coords:
-                    dir_coords_map[direction] = coords
-
-            if line_shapes:
-                todos_los_shapes[code] = line_shapes
-
-            # Calcular proyección geométrica como respaldo fiable para sentidos sin respuesta API
-            projected_by_dir = build_ordered_stops_from_shapes(
-                stops_by_line.get(code, []),
-                dir_coords_map,
+            dir_results = await asyncio.gather(
+                fetch_direction_data(session, sem, r, 0),
+                fetch_direction_data(session, sem, r, 1),
             )
 
             variants = []
-            for direction in (0, 1):
-                api_stops, api_headsign = api_stop_results[direction]
-                if len(api_stops) >= 2:
-                    ordered_stops = api_stops
-                    source = "api"
-                    count_from_api += 1
-                else:
-                    ordered_stops = projected_by_dir.get(direction, [])
-                    source = "shape_projection"
-                    if len(ordered_stops) >= 2:
-                        count_from_shape += 1
+            for direction, stops_data, features in dir_results:
+                shape_ids = []
+                for sid, pts in features:
+                    if sid not in shapes_by_id:
+                        shapes_by_id[sid] = pts
+                    if sid not in shape_ids:
+                        shape_ids.append(sid)
 
-                if len(ordered_stops) < 2:
+                raw_dir_stops = stops_data.get("stops", []) if isinstance(stops_data, dict) else []
+                ordered_stops = []
+                for st in raw_dir_stops:
+                    st_id = str(st.get("stop_id") or st.get("stop_code") or "").strip()
+                    if not st_id:
+                        continue
+                    if not ordered_stops or ordered_stops[-1] != st_id:
+                        ordered_stops.append(st_id)
+
+                if len(ordered_stops) < 2 and not shape_ids:
                     continue
 
-                coords = dir_coords_map.get(direction, [])
-                poly_info = prepare_polyline_xy(coords) if coords else None
-                circular = is_shape_circular(coords, poly_info["total_len"]) if poly_info else False
+                first_name = stops_map.get(ordered_stops[0], {}).get("stop_name", "") if ordered_stops else ""
+                last_name = stops_map.get(ordered_stops[-1], {}).get("stop_name", "") if ordered_stops else ""
+                headsign = last_name or first_name or long_name or code
 
-                first_name = stops_by_id.get(ordered_stops[0], {}).get("stop_name", "")
-                last_name = stops_by_id.get(ordered_stops[-1], {}).get("stop_name", "")
-                headsign = api_headsign or last_name or first_name or long_name or code
-
-                variants.append({
+                variant = {
                     "direction": direction,
                     "headsign": headsign,
                     "route_long_name": long_name,
                     "concesion": conc,
-                    "circular": circular,
-                    "source": source,
+                    "circular": bool(stops_data.get("isCircular")) if isinstance(stops_data, dict) else False,
+                    "source": "api",
+                    "shape_ids": sorted(shape_ids),
                     "stops": ordered_stops,
-                })
+                }
+                if isinstance(stops_data, dict) and stops_data.get("isSingleDirection") is not None:
+                    variant["isSingleDirection"] = bool(stops_data["isSingleDirection"])
+                if isinstance(stops_data, dict) and isinstance(stops_data.get("availableDirections"), list):
+                    variant["availableDirections"] = stops_data["availableDirections"]
+
+                variants.append(variant)
 
             if variants:
-                routes_metrobus[code] = variants
+                routes_out[code] = variants
 
-        shapes_actualizado = guardar_json_si_cambia("data/metrobus_shapes.json", todos_los_shapes)
+        shape_rows = []
+        for sid in sorted(shapes_by_id.keys()):
+            for seq, (lon, lat) in enumerate(shapes_by_id[sid], start=1):
+                shape_rows.append([sid, f"{lat:.7f}", f"{lon:.7f}", seq])
+
+        shapes_txt_bytes = build_csv_bytes(
+            ["shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"],
+            shape_rows,
+        )
+        routes_json_bytes = build_json_bytes(routes_out, compact=True)
+
+        archive_bytes = build_deterministic_targz({
+            "stops.txt": stops_txt_bytes,
+            "shapes.txt": shapes_txt_bytes,
+            "lines.json": lines_json_bytes,
+            "routes.json": routes_json_bytes,
+        })
+
+        updated = save_bytes_if_changed(OUTPUT_ARCHIVE, archive_bytes)
         print(
-            f"-> data/metrobus_shapes.json: "
-            f"{'ACTUALIZADO' if shapes_actualizado else 'SIN CAMBIOS (omitido)'} "
-            f"({len(todos_los_shapes)} líneas incluidas)"
+            f"-> {OUTPUT_ARCHIVE}: {'ACTUALIZADO' if updated else 'SIN CAMBIOS (omitido)'} "
+            f"({len(archive_bytes)} bytes | {len(sorted_stop_ids)} paradas | "
+            f"{len(lines_list)} líneas | {len(shapes_by_id)} shapes)"
         )
-
-        routes_actualizado = guardar_json_si_cambia(
-            "data/routes_metrobus.json",
-            routes_metrobus,
-            compact=True,
-        )
-        print(
-            f"-> data/routes_metrobus.json: "
-            f"{'ACTUALIZADO' if routes_actualizado else 'SIN CAMBIOS (omitido)'} "
-            f"({len(routes_metrobus)} líneas | sentidos API: {count_from_api}, proyección shape: {count_from_shape})"
-        )
-
-        print("\nEjecución finalizada con éxito.")
 
 
 if __name__ == "__main__":
